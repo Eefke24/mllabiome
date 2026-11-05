@@ -10,6 +10,7 @@ from .configs_sweep import (
     MPMA,
     Ensemble,
     Evaluation,
+    BaseSelection,
     Explainability,
     Explore,
     Inference,
@@ -32,7 +33,14 @@ from .explainability import (
     ExplainabilityConfigurationError,
     ExplainabilityDependencyError,
 )
-from .explainability_methods import ALE, LIME, SHAP, ALEInteractions, Permutation
+from .explainability_methods import (
+    ALE,
+    LIME,
+    SHAP,
+    ALEInteractions,
+    Permutation,
+    AnatomicalTraceability,
+)
 from .final_explainability import explain
 from .federated import Federated
 from .foundation_models import (
@@ -101,11 +109,15 @@ from .utils import (
 
 __all__ = [
     "ALE",
+    "Brain",
+    "BrainRepresentation",
     "CLASSIFICATION_METRIC_COLUMNS",
     "CausiloClassifier",
     "CausiloDependencyError",
     "EXAONETabularClassifier",
     "EXAONETabularDependencyError",
+    "JointMLPClassifier",
+    "JointMLPRegressor",
     "KumoTabularClassifier",
     "KumoTabularRegressor",
     "KumoTabularDependencyError",
@@ -122,12 +134,14 @@ __all__ = [
     "TRANSFORMATION_LABELS",
     "TRANSFORMATION_SPACE",
     "ALEInteractions",
+    "AnatomicalTraceability",
     "Data",
     "Metadata",
     "Dataset",
     "FoldPCATargetSpec",
     "Ensemble",
     "Evaluation",
+    "BaseSelection",
     "Federated",
     "Explore",
     "Explainability",
@@ -194,6 +208,9 @@ __all__ = [
     "explain",
     "foundation_model_references",
     "load_dataset",
+    "learner_family",
+    "learner_family_from_spec",
+    "register_learner_family",
     "load_modalities",
     "materialize_mpdr",
     "mll",
@@ -211,3 +228,9 @@ __all__ = [
 
 
 mll = sys.modules[__name__]
+
+from .brain.representations import Brain, BrainRepresentation
+
+from .learner_families import learner_family, learner_family_from_spec, register_learner_family
+
+from .joint_mlp import JointMLPClassifier, JointMLPRegressor

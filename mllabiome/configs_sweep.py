@@ -85,6 +85,7 @@ from .sweep_types import MPDR
 from .sweep_types import MPMA as MPMA
 from .sweep_types import Ensemble as Ensemble
 from .sweep_types import Evaluation
+from .sweep_types import BaseSelection as BaseSelection
 from .sweep_types import Explainability as Explainability
 from .sweep_types import Explore as Explore
 from .sweep_types import Inference as Inference
@@ -345,6 +346,7 @@ def _experiment_fingerprint(sweep: Sweep, evaluation_fingerprint: str) -> str:
         "schema": "experiment-fingerprint-v2",
         "evaluation_fingerprint": str(evaluation_fingerprint),
         "ensemble": _scientific_value(sweep.ensemble),
+        "base_selection": _scientific_value(sweep.base_selection),
         "explainability": _scientific_value(sweep.explainability),
         "integrations": _scientific_value(sweep.integrations),
         "representations": _scientific_value(sweep.representations),
@@ -2320,7 +2322,9 @@ def _publish_completed_config(
         "evaluation_mode": (
             "nested"
             if inner_keys and inner_keys.issubset(observed_inner)
-            else "outer_only" if not observed_inner else "partial_inner"
+            else "outer_only"
+            if not observed_inner
+            else "partial_inner"
         ),
         "score": score,
         "configuration": config.iloc[0].where(pd.notna(config.iloc[0]), None).to_dict(),
@@ -2374,7 +2378,8 @@ def _recover_committed_configs(
             for split in outer_splits
             for i in range(len(inner_splits_by_outer[str(split["split_key"])]))
         }
-        if require_inner else set()
+        if require_inner
+        else set()
     )
     indexed = set(indexed_config_ids(root))
     for cid in sorted(config_ids & pending):
@@ -2419,9 +2424,12 @@ def _run_evaluation_tasks(
         {
             f"{str(item['split_key'])}__i{index}"
             for item in context.outer_splits
-            for index in range(len(context.inner_splits_by_outer[str(item["split_key"])]))
+            for index in range(
+                len(context.inner_splits_by_outer[str(item["split_key"])])
+            )
         }
-        if require_inner else set()
+        if require_inner
+        else set()
     )
     for task in tasks:
         remaining[task.config_id] = remaining.get(task.config_id, 0) + 1
@@ -2440,8 +2448,10 @@ def _run_evaluation_tasks(
             for split in context.outer_splits
             for config_id in context.current_config_ids
             if _outer_pair_complete(
-                str(split["split_key"]), str(config_id),
-                context.outer_done, context.qualification_map,
+                str(split["split_key"]),
+                str(config_id),
+                context.outer_done,
+                context.qualification_map,
             )
         },
         classification=str(context.dataset.task) != "regression",
@@ -2485,7 +2495,12 @@ def _write_selection_artifacts(
     tracker = ResourceTracker(
         sample_interval_s=sweep.evaluation.resource_sample_interval_s
     ).start()
-    write_mpma_b_selection_outputs(root, metric, plan=sweep.ensemble)
+    write_mpma_b_selection_outputs(
+        root,
+        metric,
+        plan=sweep.ensemble,
+        base_selection=sweep.base_selection if class_labels else None,
+    )
     dump_json_standard(
         tracker.stop(), root / "tables" / "mpma_b_selection_resources.json"
     )
@@ -2909,7 +2924,8 @@ def _build_regression_tasks(
         if len(train_idx) == 0 or len(test_idx) == 0:
             continue
         inner_splits = (
-            () if sweep.evaluation.outer_only
+            ()
+            if sweep.evaluation.outer_only
             else context.inner_splits_by_outer.get(split_key, [])
         )
         inner_keys = [
@@ -3023,7 +3039,8 @@ def _build_classification_tasks(
         if len(np.unique(y[train_idx])) < 2 or len(test_idx) == 0:
             continue
         inner_splits = (
-            () if sweep.evaluation.outer_only
+            ()
+            if sweep.evaluation.outer_only
             else context.inner_splits_by_outer.get(split_key, [])
         )
         inner_keys = [
@@ -3221,7 +3238,9 @@ def _reuse_completed_evaluation(
     success(message)
     _write_selection_artifacts(context.root, sweep, class_labels)
     metric = canonical_metric_name(str(sweep.evaluation.optimize_metric))
-    ranked = top_configs(context.root, metric, k=2147483647, loss=metric_is_loss(metric))
+    ranked = top_configs(
+        context.root, metric, k=2147483647, loss=metric_is_loss(metric)
+    )
     evaluation_leaders(
         context.root,
         metric,
@@ -3274,12 +3293,15 @@ def _finish_evaluation(
         f"added {len(rows.outer_metrics):,} outer rows and {len(rows.inner_metrics):,} inner rows"
     )
     metric = canonical_metric_name(str(sweep.evaluation.optimize_metric))
-    ranked = top_configs(context.root, metric, k=2147483647, loss=metric_is_loss(metric))
+    ranked = top_configs(
+        context.root, metric, k=2147483647, loss=metric_is_loss(metric)
+    )
     evaluation_leaders(
         context.root,
         metric,
         ranked,
-        latest_config_id=rows.latest_config_id or latest_ranked_config(context.root, metric),
+        latest_config_id=rows.latest_config_id
+        or latest_ranked_config(context.root, metric),
         classification=task != "regression",
     )
     outputs = _existing_outputs(context.root)
@@ -3362,10 +3384,16 @@ def evaluate(sweep: Sweep) -> dict[str, Path]:
         )
     if sweep.uses_modalities:
         if sweep.evaluation.outer_only:
-            raise NotImplementedError("outer_only currently supports non-multimodal sweeps only.")
+            raise NotImplementedError(
+                "outer_only currently supports non-multimodal sweeps only."
+            )
         from .multimodal_sweep import evaluate_modality_sweep
 
         return evaluate_modality_sweep(sweep)
+    from .joint_sweep import is_joint_sweep, evaluate_joint
+
+    if is_joint_sweep(sweep):
+        return evaluate_joint(sweep)
     children = target_sweeps(sweep)
     if len(children) > 1 or children[0] is not sweep:
         for index, child in enumerate(children, start=1):
@@ -3461,6 +3489,7 @@ def _existing_outputs(root: Path) -> dict[str, Path]:
         "mpma_b_outer_results": root / "results" / "mpma_b_outer_results.parquet",
         "mpma_b_summary": root / "tables" / "mpma_b_strategy_summary.json",
         "mpma_b_final_candidate": root / "tables" / "mpma_b_final_candidate.json",
+        "mpma_b_base_selection_rankings": root / "tables" / "mpma_b_base_selection_rankings.parquet",
         "job_resources": root / "tables" / "job_resources.parquet",
         "cv_splits": root / "tables" / "cv_splits.parquet",
         "mpma_b_selection_resources": root
