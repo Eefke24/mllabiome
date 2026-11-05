@@ -383,6 +383,9 @@ def _fit_ensemble_folds(
         raise ValueError(
             "Regression MPMA-E explainability for modality-based candidates is not enabled in rc24. Ensemble prediction is supported, but hierarchical attribution across heterogeneous modality pipelines is intentionally not approximated."
         )
+    member_specs = [
+        member for member in unit.get("members", []) if isinstance(member, dict)
+    ]
     members = [
         str(member.get("config_id") if isinstance(member, dict) else member)
         for member in unit.get("members", [])
@@ -429,7 +432,23 @@ def _fit_ensemble_folds(
         elif isinstance(raw_weights, (list, tuple)):
             weights = [float(x) for x in raw_weights]
         else:
-            raise ValueError("Regression weighted MPMA-E is missing weights.")
+            # Final model artifacts store learned weights on each member. Accept
+            # that canonical representation when there is no top-level vector.
+            member_weights = {
+                str(member.get("config_id")): member.get(
+                    "aggregation_weight", member.get("weight")
+                )
+                for member in member_specs
+            }
+            if members and all(
+                member_weights.get(member) is not None for member in members
+            ):
+                weights = [float(member_weights[member]) for member in members]
+            else:
+                raise ValueError(
+                    "Regression weighted MPMA-E is missing weights: expected a "
+                    "top-level weight vector or a weight on every ensemble member."
+                )
     folds: list[dict[str, Any]] = []
     for fold_no, split in enumerate(splits, start=1):
         train_idx = np.asarray(split["train_idx"], dtype=int)

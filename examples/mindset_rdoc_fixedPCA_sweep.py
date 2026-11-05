@@ -1,4 +1,4 @@
-"""Nested-CV regression of fold-local PCA domain scores from synthetic microbiome data."""
+"""Nested-CV regression of fixed-reference PCA domain scores from synthetic microbiome data."""
 
 from __future__ import annotations
 
@@ -12,74 +12,22 @@ from mllabiome import mll
 
 
 HERE = Path(__file__).resolve().parent
-PROJECT_ROOT = HERE.parents[1]
-TITLE = "MINDset fold-local PCA domain-score regression sweep"
-EXPERIMENT_DIR = HERE / "runs" / "Mindset-rdoc-indepedent-targets-regression"
+TITLE = "MINDset fixed-reference PCA domain-score regression sweep"
+EXPERIMENT_DIR = HERE / "runs" / "Mindset-rdoc-fixed-reference-targets-regression"
 
 METADATA = mll.Metadata(
-    metadata_path=HERE / "data" / "MINDset_simulation" / "simulated_metadata_no_signal.tsv",
+    metadata_path=HERE / "data" / "MINDset_simulation" / "simulated_metadata_rdoc_ptqCC_with_targets.tsv",
 )
 
-QUESTIONNAIRE_COLUMNS = (
-    "ASI_Tot",
-    "AQ_AttDetail",
-    "AQ_Socialskill",
-    "AQ_Communication",
-    "AQ_AttSwitch",
-    "AQ_Imagination",
-    "BRIEFA_EmoContr_R",
-    "BRIEFA_Inhib_R",
-    "BRIEFA_Initiate_R",
-    "BRIEFA_OrgMat_R",
-    "BRIEFA_PlanOrg_R",
-    "BRIEFA_SelfMon_R",
-    "BRIEFA_Shift_R",
-    "BRIEFA_TaskMon_R",
-    "BRIEFA_WorkMem_R",
-    "CAARS_SeCo",
-    "CAARS_InMe",
-    "CAARS_ImEm",
-    "CAARS_HyRe",
-    "IDS_Tot_Intake",
-    "ptq_CC",
-    "ptq_U",
-    "ptq_CMC",
-    "PID_R_Anta",
-    "PID_R_Det",
-    "PID_R_Dis",
-    "PID_R_Neg",
-    "PID_R_Psy",
-    "tt_DIF",
-    "tt_DDF",
-    "tt_EOT",
+DOMAINS = (
+    "Negative_Valence",
+    "Cognitive_Systems",
+    "Arousal_Regulatory",
+    "Social_Processes",
 )
 
-# The reference PCA was fitted on the 324 questionnaire-only participants.
-# These labels and signs are fixed before evaluating the 173 synthetic samples.
-DOMAIN_TO_COMPONENT = (
-    ("Negative_Valence", "PC1"),
-    ("Cognitive_Systems", "PC2"),
-    ("Arousal_Regulatory", "PC3"),
-    ("Social_Processes", "PC4"),
-)
-REFERENCE_LOADINGS = (
-    PROJECT_ROOT
-    / "data"
-    / "reference_factor_loadings.csv"
-)
-FOLD_PCA_TARGET = mll.FoldPCATargetSpec(
-    questionnaire_columns=QUESTIONNAIRE_COLUMNS,
-    reference_loadings_path=REFERENCE_LOADINGS,
-    domain_to_component=DOMAIN_TO_COMPONENT,
-    n_components=4,
-    promax_power=4,
-    min_alignment_congruence=0.85,
-    reference_n=324,
-)
-
-DOMAINS = tuple(domain for domain, _ in DOMAIN_TO_COMPONENT)
 DATA = mll.Data(
-    abundance_path=HERE / "data" / "MINDset_simulation" / "simulated_biome_strongsignal_all.tsv",
+    abundance_path=HERE / "data" / "MINDset_simulation" / "simulated_biome_rdoc_ptqCC_signal.tsv",
     metadata=METADATA,
     format="metaphlan_tsv",
     sample_id_col="Deelnemerscode",
@@ -87,7 +35,6 @@ DATA = mll.Data(
     target_col=DOMAINS,
     task="regression",
     target_tasks={domain: "regression" for domain in DOMAINS},
-    fold_pca_target=FOLD_PCA_TARGET,
 )
 
 RESOLUTIONS = (
@@ -102,7 +49,7 @@ COUNT_TRANSFORMATIONS = (
     mll.Transformation("clr", composition_scope="joint"),
 )
 
-# replacing classifiers with their regression counterparts.
+
 MODELS = (
     (
         "RF_1000_msl5",
@@ -138,6 +85,8 @@ MODELS = (
     ("Ridge_Base", Ridge(alpha=1.0)),
 )
 
+EXPLORE = mll.Explore(differential_abundance="clr")
+
 EVALUATION = mll.Evaluation(
     optimize_metric="rmse",
     outer_folds=5,
@@ -166,6 +115,23 @@ ENSEMBLE = mll.Ensemble(
     optimize_metric="rmse",
 )
 
+EXPLAINABILITY = mll.Explainability(
+    targets=("mpma_b",),
+    profile="screening",
+    methods=(
+        mll.Permutation(),
+        mll.ALE(),
+        mll.LIME(),
+    ),
+    classes="auto",
+)
+
+ROBUSTNESS = mll.Robustness(
+    targets=("mpma_b", "mpma_e"),
+    top_k=30,
+    bootstrap_replicates=2000,
+)
+
 SWEEP = mll.Sweep(
     data=DATA,
     experiment_dir=EXPERIMENT_DIR,
@@ -173,8 +139,14 @@ SWEEP = mll.Sweep(
     resolutions=RESOLUTIONS,
     count_transformations=COUNT_TRANSFORMATIONS,
     learners=MODELS,
+    explore=EXPLORE,
     evaluation=EVALUATION,
     gate=GATE,
     ensemble=ENSEMBLE,
+    explainability=EXPLAINABILITY,
+    robustness=ROBUSTNESS,
 )
+
+
+
 

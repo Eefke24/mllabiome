@@ -12,7 +12,7 @@ from mllabiome import mll
 
 HERE = Path(__file__).resolve().parent
 TITLE = "Mindset independent multi-label microbiome sweep"
-EXPERIMENT_DIR = HERE / "runs" / "Mindset-multilabel-independent-targets"
+EXPERIMENT_DIR = HERE / "runs" / "Mindset_simulation_multilabel_1"
 
 METADATA = mll.Metadata(
     metadata_path=HERE / "data" / "MINDset_simulation" / "simulated_metadata_no_signal.tsv",
