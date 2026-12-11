@@ -45,6 +45,9 @@ def _write_stage_manifest(
 
 
 def run_explore(sweep: Sweep) -> dict[str, Any]:
+    if not sweep.explore_enabled:
+        info("Explore · skipped (disabled for non-taxonomic feature data)")
+        return {"skipped": "Explore is disabled for this sweep configuration."}
     from .joint_sweep import is_joint_sweep
 
     if is_joint_sweep(sweep):

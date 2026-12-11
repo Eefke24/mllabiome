@@ -35,6 +35,7 @@ from .labus_2019 import (
     LABUS_PREPROCESSING,
 )
 from .source import BrainSource
+from .featfix import discover_featfix_runs
 from .structural import discover_tissue_maps, tissue_volumes
 from .timeseries import BOLDPreprocessing, extract_schaefer_timeseries
 
@@ -123,7 +124,7 @@ class BrainRepresentation:
 
 @dataclass(frozen=True, slots=True)
 class Brain:
-    derivatives_dir: Path | str
+    derivatives_dir: Path | str | None
     representations: tuple[BrainRepresentation, ...]
     bids_root: Path | str | None = None
     atlas_paths: Mapping[int, Path | str] = field(default_factory=dict)
@@ -151,9 +152,39 @@ class Brain:
     n_jobs: int | str = "auto"
     migrate_legacy_artifacts: bool = False
     retain_timeseries: bool = True
+    input_type: str = "fmriprep"
+    featfix_manifest: Path | str | None = None
 
     def __post_init__(self) -> None:
         worker_count(self.n_jobs, 1)
+        if self.input_type not in {"fmriprep", "feat_fix"}:
+            raise ValueError("Brain.input_type must be 'fmriprep' or 'feat_fix'.")
+        if self.input_type == "fmriprep":
+            if self.derivatives_dir is None:
+                raise ValueError("fMRIPrep input requires derivatives_dir.")
+            if self.featfix_manifest is not None:
+                raise ValueError("featfix_manifest is only used with input_type='feat_fix'.")
+        else:
+            if self.featfix_manifest is None:
+                raise ValueError("FEAT+FIX input requires featfix_manifest.")
+            if self.derivatives_dir is not None:
+                raise ValueError("Set derivatives_dir=None when using FEAT+FIX input.")
+            if any(
+                rep.method not in {"pearson_fc", "partial_fc"}
+                for rep in self.representations
+            ):
+                raise ValueError(
+                    "FEAT+FIX initially supports only pearson_fc and partial_fc."
+                )
+            required_atlases = {rep.parcels for rep in self.representations}
+            if any(size not in self.atlas_paths for size in required_atlases):
+                raise ValueError(
+                    "FEAT+FIX requires a custom atlas path for every configured parcel count."
+                )
+            if not (self.atlas_order_verified and self.atlas_space_verified):
+                raise ValueError(
+                    "FEAT+FIX requires verified atlas ROI order and spatial alignment."
+                )
         if self.layout not in {"representations", "modalities"}:
             raise ValueError("Brain.layout must be representations or modalities")
         keys = [rep.key for rep in self.representations]
@@ -488,11 +519,14 @@ def _handcrafted_table_unlocked(
     monitor = active_progress()
     if monitor is not None:
         monitor.phase(f"Discovering inputs for {rep.key}")
-    items = (
-        discover_tissue_maps(brain.derivatives_dir)
-        if rep.method == "tissue_volumes"
-        else discover_fmriprep_runs(brain.derivatives_dir, bids_root=brain.bids_root)
-    )
+    if rep.method == "tissue_volumes":
+        items = discover_tissue_maps(brain.derivatives_dir)
+    elif brain.input_type == "feat_fix":
+        items = discover_featfix_runs(brain.featfix_manifest)
+    else:
+        items = discover_fmriprep_runs(
+            brain.derivatives_dir, bids_root=brain.bids_root
+        )
     if brain.cache_dir is None:
         brain = replace(
             brain,
@@ -844,6 +878,10 @@ def prepare_brain_representations(
                 json.dumps(
                     {
                         "schema": "mllabiome.brain.representation_provenance.v1",
+                        "input_type": brain.input_type,
+                        "featfix_manifest": str(brain.featfix_manifest)
+                        if brain.featfix_manifest is not None
+                        else None,
                         "records": atlas_records,
                         "atlas_paths": {
                             str(k): str(Path(v).resolve())

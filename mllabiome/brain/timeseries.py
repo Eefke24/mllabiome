@@ -4,6 +4,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 from .atlas import schaefer_atlas
+from .featfix import FeatFixRun
 from .fmriprep import FMRIPrepRun
 
 _MOTION = ("trans_x", "trans_y", "trans_z", "rot_x", "rot_y", "rot_z")
@@ -68,7 +69,7 @@ class BOLDPreprocessing:
 
 
 def extract_schaefer400(
-    run: FMRIPrepRun,
+    run: FMRIPrepRun | FeatFixRun,
     *,
     preprocessing: BOLDPreprocessing = BOLDPreprocessing(),
     atlas_img=None,
@@ -88,30 +89,33 @@ def extract_schaefer400(
         )
     if n_parcels == 165 and atlas_img is None:
         raise ValueError("A verified 165-region anatomical atlas is required")
-    if preprocessing.low_pass is not None and run.repetition_time >= 1.0 / (
+    if getattr(run, "confounds", None) is not None and preprocessing.low_pass is not None and run.repetition_time >= 1.0 / (
         2.0 * preprocessing.low_pass
     ):
         raise ValueError(
             f"{run.subject_id}: TR {run.repetition_time} s is incompatible "
             f"with low-pass {preprocessing.low_pass} Hz (Nyquist constraint)."
         )
-    metadata = pd.read_csv(run.confounds, sep="\t")
-    missing = sorted(set(preprocessing.confounds) - set(metadata.columns))
-    if missing:
-        raise ValueError(f"{run.subject_id}: missing required confounds: {missing}")
-    reg = metadata.loc[:, list(preprocessing.confounds)].apply(
-        pd.to_numeric, errors="coerce"
-    )
-    for col in reg:
-        if col.endswith("_derivative1") or col.endswith("_derivative1_power2"):
-            if pd.isna(reg[col].iloc[0]):
-                reg.loc[reg.index[0], col] = 0.0
-    if not np.isfinite(reg.to_numpy(dtype=float)).all():
-        raise ValueError(
-            f"{run.subject_id}: remaining invalid/missing confound values."
+    reg = None
+    metadata = None
+    if getattr(run, "confounds", None) is not None:
+        metadata = pd.read_csv(run.confounds, sep="\t")
+        missing = sorted(set(preprocessing.confounds) - set(metadata.columns))
+        if missing:
+            raise ValueError(f"{run.subject_id}: missing required confounds: {missing}")
+        reg = metadata.loc[:, list(preprocessing.confounds)].apply(
+            pd.to_numeric, errors="coerce"
         )
+        for col in reg:
+            if col.endswith("_derivative1") or col.endswith("_derivative1_power2"):
+                if pd.isna(reg[col].iloc[0]):
+                    reg.loc[reg.index[0], col] = 0.0
+        if not np.isfinite(reg.to_numpy(dtype=float)).all():
+            raise ValueError(
+                f"{run.subject_id}: remaining invalid/missing confound values."
+            )
     motion = {}
-    if "framewise_displacement" in metadata:
+    if metadata is not None and "framewise_displacement" in metadata:
         fd = pd.to_numeric(metadata["framewise_displacement"], errors="coerce")
         if pd.isna(fd.iloc[0]):
             fd.iloc[0] = 0.0
@@ -149,9 +153,16 @@ def extract_schaefer400(
     if atlas_img is None:
         atlas_img = schaefer_atlas(n_parcels)
     bold_img = image.load_img(str(run.bold))
+    if getattr(run, "input_type", "fmriprep") == "feat_fix":
+        if tuple(atlas_img.shape) != tuple(bold_img.shape[:3]) or not np.allclose(
+            atlas_img.affine, bold_img.affine, atol=1e-5, rtol=0
+        ):
+            raise ValueError(
+                "FEAT+FIX BOLD and atlas must already share the same 3D grid and affine."
+            )
     if len(bold_img.shape) != 4:
         raise ValueError(f"{run.subject_id}: expected a 4D BOLD NIfTI image.")
-    if bold_img.shape[-1] != len(reg):
+    if reg is not None and bold_img.shape[-1] != len(reg):
         raise ValueError(
             f"{run.subject_id}: BOLD frames ({bold_img.shape[-1]}) != "
             f"confound rows ({len(reg)})."
@@ -160,14 +171,19 @@ def extract_schaefer400(
         labels_img=atlas_img,
         standardize="zscore_sample" if preprocessing.standardize else None,
         detrend=True,
-        low_pass=preprocessing.low_pass,
-        high_pass=preprocessing.high_pass,
+        # FEAT already performs its configured temporal filtering; do not
+        # reapply fMRIPrep extraction filters to FIX-cleaned data.
+        low_pass=preprocessing.low_pass if reg is not None else None,
+        high_pass=preprocessing.high_pass if reg is not None else None,
         t_r=run.repetition_time,
-        standardize_confounds=True,
+        standardize_confounds=reg is not None,
         resampling_target="data",
     )
     arr = np.asarray(
-        masker.fit_transform(bold_img, confounds=reg.to_numpy()), dtype=np.float32
+        masker.fit_transform(
+            bold_img, confounds=reg.to_numpy() if reg is not None else None
+        ),
+        dtype=np.float32,
     )
     if arr.ndim != 2 or arr.shape != (bold_img.shape[-1], n_parcels):
         raise ValueError(
@@ -184,6 +200,7 @@ def extract_schaefer400(
         "sample_id": run.subject_id,
         "timepoints": int(arr.shape[0]),
         "tr_seconds": float(run.repetition_time),
+        "input_type": getattr(run, "input_type", "fmriprep"),
         "atlas": "user_verified_labus_165"
         if n_parcels == 165
         else f"Schaefer2018_{n_parcels}Parcels_7Networks_MNI152NLin2009cAsym_res2",
@@ -193,7 +210,7 @@ def extract_schaefer400(
 
 
 def extract_schaefer_timeseries(
-    run: FMRIPrepRun,
+    run: FMRIPrepRun | FeatFixRun,
     *,
     n_parcels: int,
     preprocessing: BOLDPreprocessing = BOLDPreprocessing(),

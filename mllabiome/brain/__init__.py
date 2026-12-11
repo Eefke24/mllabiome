@@ -1,3 +1,4 @@
+from .featfix import FeatFixRun, discover_featfix_runs
 from .fmriprep import FMRIPrepRun, discover_fmriprep_runs
 from .graph_centrality import graph_centrality
 from .labus_2019 import labus_2019_centrality
@@ -14,6 +15,8 @@ from .structural import TissueMaps, discover_tissue_maps, tissue_volumes
 
 __all__ = [
     "BOLDPreprocessing",
+    "FeatFixRun",
+    "discover_featfix_runs",
     "FMRIPrepRun",
     "discover_fmriprep_runs",
     "extract_schaefer400",

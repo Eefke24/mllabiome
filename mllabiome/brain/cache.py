@@ -41,13 +41,20 @@ def file_identity(path: Path | str) -> tuple[str, int, int]:
 
 
 def input_identity(run: Any) -> dict[str, Any]:
-    return {
+    identity = {
         "subject": run.subject_id,
         "bold": file_identity(run.bold),
-        "confounds": file_identity(run.confounds),
-        "tr_source": file_identity(run.bold_json),
         "tr": run.repetition_time,
     }
+    if getattr(run, "confounds", None) is not None:
+        identity["confounds"] = file_identity(run.confounds)
+    if getattr(run, "bold_json", None) is not None:
+        identity["tr_source"] = file_identity(run.bold_json)
+    if getattr(run, "design_fsf", None) is not None:
+        identity["design_fsf"] = file_identity(run.design_fsf)
+    if getattr(run, "input_type", None) is not None:
+        identity["input_type"] = run.input_type
+    return identity
 
 
 def settings_identity(settings: Any) -> Any:

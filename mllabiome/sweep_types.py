@@ -1527,10 +1527,13 @@ class Sweep:
         default_factory=lambda: (Integration("unimodal"),)
     )
     include_representation_impact: bool = True
+    explore_enabled: bool = True
 
     def __post_init__(self) -> None:
         if not isinstance(self.include_representation_impact, bool):
             raise TypeError("Sweep.include_representation_impact must be a boolean.")
+        if not isinstance(self.explore_enabled, bool):
+            raise TypeError("Sweep.explore_enabled must be a boolean.")
         if self.brain is not None:
             from .brain.representations import attach_brain_representations
 
